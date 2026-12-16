@@ -1,0 +1,7 @@
+<resources>
+    <color name="ink">#101414</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:colorAccent">#91E8C4</item>
+    </style>
+</resources>

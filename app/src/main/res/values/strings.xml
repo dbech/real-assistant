@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Lets Real Assistant read visible app controls and tap, scroll, or type when you ask by voice. Passwords, system settings, and known password-manager, wallet, or banking apps are excluded.</string>
+</resources>

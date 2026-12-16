@@ -341,4 +341,20 @@ class OpenAiRealtimeTest {
             }
         }
     }
+
+    @Test fun responseDoneWithFailedStatusThrowsSanitizedError(): Unit = runBlocking {
+        withTimeout(10_000) {
+            provider().connect(emptyList()).use { conn ->
+                received.receive() // session.update
+                remote.send("""{"type":"response.created"}""")
+                remote.send(
+                    """{"type":"response.done","response":{"status":"failed","status_details":{"type":"failed","error":{"code":"rate_limit_exceeded","message":"secret detail"}}}}""",
+                )
+                val failure = runCatching { conn.receive() }.exceptionOrNull()
+                assertNotNull(failure)
+                assertTrue(failure!!.message.orEmpty().contains("rate limit", ignoreCase = true))
+                assertFalse(failure.message.orEmpty().contains("secret detail"))
+            }
+        }
+    }
 }

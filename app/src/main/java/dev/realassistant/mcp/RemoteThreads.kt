@@ -340,18 +340,24 @@ internal class RemoteThreads(
 
         val merged = mergeRoundRobin(results.map { it.rows }, totalLimit)
         val searched = JSONArray()
-        for (res in results) {
+        results.forEachIndexed { idx, res ->
+            val emitted = merged.emittedPerBucket[idx]
+            val truncatedLocal = emitted < res.rows.size
             val row = JSONObject()
                 .put("label", res.target.label)
                 .put("status", res.status)
             res.target.environmentId?.let { row.put("environmentId", it) }
-            if (res.status == "ok") row.put("threadCount", res.rows.size)
-            res.nextCursor?.let { row.put("nextCursor", it) }
+            if (res.status == "ok") row.put("threadCount", emitted)
+            if (truncatedLocal) {
+                row.put("truncated", true)
+            } else {
+                res.nextCursor?.let { row.put("nextCursor", it) }
+            }
             res.errorMessage?.let { row.put("error", it) }
             searched.put(row)
         }
         val payload = JSONObject()
-            .put("threads", merged)
+            .put("threads", merged.items)
             .put("searchedEnvironments", searched)
         if (results.none { it.status == "ok" }) {
             payload.put("isError", true).put("message", "Could not reach any T3 environment.")
@@ -432,7 +438,7 @@ internal class RemoteThreads(
             }.awaitAll()
         }
 
-        val merged = mergeRoundRobin(results.map { it.matches }, totalLimit)
+        val merged = mergeRoundRobin(results.map { it.matches }, totalLimit).items
         val searched = JSONArray()
         for (res in results) {
             val row = JSONObject()
@@ -571,8 +577,11 @@ internal class RemoteThreads(
             if (hosts.size > 1) put("host", target.host.name)
         }
 
-    private fun mergeRoundRobin(buckets: List<List<JSONObject>>, totalLimit: Int): JSONArray {
+    private class MergeOutcome(val items: JSONArray, val emittedPerBucket: IntArray)
+
+    private fun mergeRoundRobin(buckets: List<List<JSONObject>>, totalLimit: Int): MergeOutcome {
         val out = JSONArray()
+        val emitted = IntArray(buckets.size)
         var aggregateChars = 0
         val cursors = IntArray(buckets.size)
         var progressed = true
@@ -590,9 +599,10 @@ internal class RemoteThreads(
                 if (out.length() > 0 && aggregateChars + size > MAX_AGGREGATE_CHARS) continue
                 aggregateChars += size
                 out.put(item)
+                emitted[idx]++
             }
         }
-        return out
+        return MergeOutcome(out, emitted)
     }
 
     private fun stripNulls(input: JSONObject): JSONObject {

@@ -43,6 +43,10 @@ class ScreenSafetyTest {
             "com.venmo",
             "com.google.android.apps.authenticator2",
             "com.example.mobile.banking",
+            "com.anz.android.gomoney",
+            "proton.android.pass",
+            "com.commbank.netbank",
+            "au.com.nab.mobile",
         )
         for (pkg in sensitive) {
             assertTrue("Expected '$pkg' to be blocked", ScreenSafety.isBlockedPackage(pkg))

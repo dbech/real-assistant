@@ -104,7 +104,12 @@ object LiveSessionManager {
     }
 
     fun toggleMute() {
-        muted = !muted
+        setMuteState(!muted)
+    }
+
+    fun setMuteState(targetMuted: Boolean) {
+        if (muted == targetMuted) return
+        muted = targetMuted
         activeVoiceSession?.setMuted(muted)
         if (muted) {
             status = if (speaking) "Speaking" else "Muted"
@@ -181,7 +186,7 @@ object LiveSessionManager {
         status = "Connecting"
         statusSubtitle = "Opening voice link"
 
-        VoiceSessionService.onToggleMute = { scope.launch { toggleMute() } }
+        VoiceSessionService.onSetMuted = { targetMuted -> scope.launch { setMuteState(targetMuted) } }
         VoiceSessionService.onStopSession = { scope.launch { stop(appContext) } }
 
         clockJob = scope.launch {

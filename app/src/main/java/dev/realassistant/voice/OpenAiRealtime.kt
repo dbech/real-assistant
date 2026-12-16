@@ -500,7 +500,14 @@ private class OpenAiConnection(
             "response.done" -> {
                 responseInFlight = false
                 pendingContinuationEventId = null
-                val status = message.optJSONObject("response")?.optString("status").orEmpty()
+                val responseObj = message.optJSONObject("response")
+                val status = responseObj?.optString("status").orEmpty()
+                if (status == "failed") {
+                    pendingResponseCalls.clear()
+                    val errorObj = responseObj?.optJSONObject("status_details")?.optJSONObject("error")
+                    val synthetic = JSONObject().put("error", errorObj ?: JSONObject())
+                    throw IOException(friendlyError(synthetic))
+                }
                 if (status == "completed") {
                     for (call in pendingResponseCalls) {
                         if (seenCalls.add(call.id)) {

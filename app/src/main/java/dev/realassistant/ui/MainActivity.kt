@@ -298,7 +298,7 @@ internal class PreferencesDraft(app: Application) : AndroidViewModel(app) {
         stopVoicePreview()
         voiceWarning = null
         current = when (backend) {
-            VoiceBackend.GEMINI -> current.copy(geminiKey = cleaned)
+            VoiceBackend.GEMINI -> current.copy(geminiKey = cleaned, googleOAuth = null)
             VoiceBackend.OPENAI -> current.copy(openAiKey = cleaned)
             VoiceBackend.XAI -> current.copy(xAiKey = cleaned)
             VoiceBackend.CUSTOM -> current.copy(customKey = cleaned)
@@ -309,7 +309,7 @@ internal class PreferencesDraft(app: Application) : AndroidViewModel(app) {
             try {
                 update { base ->
                     val withKey = when (backend) {
-                        VoiceBackend.GEMINI -> base.copy(geminiKey = cleaned)
+                        VoiceBackend.GEMINI -> base.copy(geminiKey = cleaned, googleOAuth = null)
                         VoiceBackend.OPENAI -> base.copy(openAiKey = cleaned)
                         VoiceBackend.XAI -> base.copy(xAiKey = cleaned)
                         VoiceBackend.CUSTOM -> base.copy(customKey = cleaned)

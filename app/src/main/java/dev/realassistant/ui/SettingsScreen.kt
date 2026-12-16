@@ -1416,6 +1416,18 @@ internal fun HostPanel(draft: PreferencesDraft, openBrowser: (String) -> Unit) {
         }
     }
 
+    if (hosts.isNotEmpty() && !draft.addingHost && !draft.waitingForBrowser) {
+        HorizontalDivider(color = ink.line)
+        SettingsRow(
+            title = "Add another connection",
+            subtitle = "Pair another T3 Code host",
+            value = "Add",
+            valueColor = ink.assistant,
+            enabled = !draft.hostBusy,
+            onClick = draft::openPairForm,
+        )
+    }
+
     if (!draft.addingHost && draft.waitingForBrowser && draft.reconnectingHost != null) {
         HorizontalDivider(color = ink.line)
         Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

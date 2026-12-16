@@ -21,10 +21,11 @@ their hosts.
      with selectable Grok voices (`eve`, `ara`, `rex`, `sal`, `leo`).
    - **Custom** — connect to any Gemini Live compatible `wss://` endpoint with an
      optional key and model ID.
-2. Optionally bake Google OAuth client credentials into the APK via `local.properties`
-   (or environment variables) so you don't have to paste them on the phone:
+2. To enable **Sign in with Google** in the app, configure Google OAuth Desktop client
+   credentials at build time via `local.properties` (or environment variables):
    `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` (optional), and
-   `GOOGLE_OAUTH_PROJECT_ID` (optional quota/billing project header). `local.properties`
+   `GOOGLE_OAUTH_PROJECT_ID` (optional quota/billing project header). Without a
+   configured client ID, Gemini setup defaults directly to API key entry. `local.properties`
    and built `*.apk` files are gitignored—never commit or distribute APKs built with
    a personal OAuth secret.
 3. Grant microphone access and select **Default assistant**, then tap **Talk now** (or

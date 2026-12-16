@@ -1,6 +1,7 @@
 package dev.realassistant.voice
 
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -29,12 +30,24 @@ class VoiceSessionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_TOGGLE_MUTE -> {
-                val handler = onToggleMute
+            ACTION_MUTE -> {
+                val handler = onSetMuted
                 if (handler != null) {
-                    handler.invoke()
+                    handler.invoke(true)
                 } else if (!active) {
                     stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_UNMUTE -> {
+                val locked = getSystemService(KeyguardManager::class.java)?.isDeviceLocked == true
+                if (!locked) {
+                    val handler = onSetMuted
+                    if (handler != null) {
+                        handler.invoke(false)
+                    } else if (!active) {
+                        stopSelf(startId)
+                    }
                 }
                 return START_NOT_STICKY
             }
@@ -240,10 +253,11 @@ class VoiceSessionService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val muteIntent = Intent(this, VoiceSessionService::class.java).setAction(ACTION_TOGGLE_MUTE)
+        val muteIntent = Intent(this, VoiceSessionService::class.java)
+            .setAction(if (muted) ACTION_UNMUTE else ACTION_MUTE)
         val mutePendingIntent = PendingIntent.getService(
             this,
-            REQUEST_MUTE,
+            if (muted) REQUEST_UNMUTE else REQUEST_MUTE,
             muteIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -251,7 +265,9 @@ class VoiceSessionService : Service() {
             null,
             if (muted) "Unmute" else "Mute",
             mutePendingIntent,
-        ).build()
+        )
+            .setAuthenticationRequired(muted)
+            .build()
 
         val stopIntent = Intent(this, VoiceSessionService::class.java).setAction(ACTION_STOP)
         val stopPendingIntent = PendingIntent.getService(
@@ -330,7 +346,8 @@ class VoiceSessionService : Service() {
     companion object {
         const val CHANNEL_ID = "voice_session"
         const val APPROVAL_CHANNEL_ID = "voice_session_approval"
-        const val ACTION_TOGGLE_MUTE = "dev.realassistant.voice.ACTION_TOGGLE_MUTE"
+        const val ACTION_MUTE = "dev.realassistant.voice.ACTION_MUTE"
+        const val ACTION_UNMUTE = "dev.realassistant.voice.ACTION_UNMUTE"
         const val ACTION_STOP = "dev.realassistant.voice.ACTION_STOP"
         const val EXTRA_ROUTE = "real_assistant_route"
         const val ROUTE_LIVE = "live"
@@ -344,10 +361,11 @@ class VoiceSessionService : Service() {
         private const val REQUEST_MUTE = 2
         private const val REQUEST_STOP = 3
         private const val REQUEST_REVIEW = 4
+        private const val REQUEST_UNMUTE = 5
         private const val MAIN_ACTIVITY_CLASS = "dev.realassistant.ui.MainActivity"
 
         @Volatile
-        var onToggleMute: (() -> Unit)? = null
+        var onSetMuted: ((Boolean) -> Unit)? = null
 
         @Volatile
         var onStopSession: (() -> Unit)? = null

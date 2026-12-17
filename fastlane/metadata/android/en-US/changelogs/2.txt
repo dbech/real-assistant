@@ -1,0 +1,5 @@
+- Open-source release under AGPL-3.0-or-later with application ID club.funnyhat.realassistant.
+- Expanded Android compatibility to Android 13+ (API 33+).
+- Streamlined public builds to API key setup with a direct link to Google AI Studio.
+- Added per-user Screen Control app blocklist and allowlist rules in Settings.
+- Added F-Droid build hygiene and Fastlane metadata.

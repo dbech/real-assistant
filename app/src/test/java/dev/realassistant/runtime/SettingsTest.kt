@@ -1,5 +1,7 @@
 package dev.realassistant.runtime
 
+import dev.realassistant.device.ScreenAppOverride
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -140,5 +142,34 @@ class SettingsTest {
 
         val chaffVoice = settings.encode().put("geminiVoice", "Authoritative Advisor 2")
         assertEquals("", Settings.decode(chaffVoice).geminiVoice)
+    }
+
+    @Test fun screenAppOverridesRoundTripNormalizeAndRespectAlwaysBlocked() {
+        val updated = Settings()
+            .withScreenAppOverride(" Com.Spotify.Music ", ScreenAppOverride.BLOCK)
+            .withScreenAppOverride("com.example.wallet", ScreenAppOverride.ALLOW)
+            .withScreenAppOverride("club.funnyhat.realassistant", ScreenAppOverride.ALLOW)
+            .withScreenAppOverride("com.android.settings", ScreenAppOverride.ALLOW)
+        assertEquals(setOf("com.spotify.music"), updated.screenBlockedPackages)
+        assertEquals(setOf("com.example.wallet"), updated.screenAllowedPackages)
+
+        val decoded = Settings.decode(updated.encode())
+        assertEquals(updated.screenBlockedPackages, decoded.screenBlockedPackages)
+        assertEquals(updated.screenAllowedPackages, decoded.screenAllowedPackages)
+
+        // Switching an override keeps blocked and allowed mutually exclusive
+        val flipped = updated.withScreenAppOverride("com.spotify.music", ScreenAppOverride.ALLOW)
+        assertTrue(flipped.screenBlockedPackages.isEmpty())
+        assertEquals(setOf("com.example.wallet", "com.spotify.music"), flipped.screenAllowedPackages)
+        val reset = flipped.withScreenAppOverride("com.spotify.music", ScreenAppOverride.DEFAULT)
+        assertEquals(setOf("com.example.wallet"), reset.screenAllowedPackages)
+
+        // Corrupted JSON putting a package in both sets keeps blocked and drops always-blocked entries
+        val conflicting = updated.encode()
+            .put("screenBlockedPackages", JSONArray(listOf("com.example.app", "com.android.settings")))
+            .put("screenAllowedPackages", JSONArray(listOf("com.example.app", "club.funnyhat.realassistant", "com.ok.app")))
+        val sanitized = Settings.decode(conflicting)
+        assertEquals(setOf("com.example.app"), sanitized.screenBlockedPackages)
+        assertEquals(setOf("com.ok.app"), sanitized.screenAllowedPackages)
     }
 }

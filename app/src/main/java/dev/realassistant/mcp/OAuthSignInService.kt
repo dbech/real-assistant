@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import dev.realassistant.R
 import java.util.concurrent.atomic.AtomicInteger
@@ -32,12 +33,20 @@ internal class OAuthSignInService : Service() {
             .setContentText("Waiting for browser approval")
             .setOngoing(true)
             .build()
-        startForeground(
-            NOTIFICATION_ID,
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE,
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int) {
+        stopSelf(startId)
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {

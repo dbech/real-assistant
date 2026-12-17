@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,6 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.realassistant.BuildConfig
+import dev.realassistant.device.ScreenAppOverride
+import dev.realassistant.device.ScreenPackageDecision
+import dev.realassistant.device.ScreenSafety
 import dev.realassistant.mcp.RemoteThreads
 import dev.realassistant.runtime.T3Host
 import dev.realassistant.runtime.ThemeMode
@@ -213,6 +218,7 @@ internal fun SettingsScreen(
                                 chooseAssistant = chooseAssistant,
                             )
                             AndroidControlPanel(
+                                draft = draft,
                                 screenControlEnabled = screenControlEnabled,
                                 openAccessibilitySettings = openAccessibilitySettings,
                             )
@@ -242,6 +248,7 @@ internal fun SettingsScreen(
                             chooseAssistant = chooseAssistant,
                         )
                         AndroidControlPanel(
+                            draft = draft,
                             screenControlEnabled = screenControlEnabled,
                             openAccessibilitySettings = openAccessibilitySettings,
                         )
@@ -539,6 +546,10 @@ internal fun VoiceConfigPanel(
                                     editingKey = false
                                     draft.voiceWarning = null
                                 }) { Text("Sign in with Google instead", color = ink.assistant) }
+                            } else {
+                                TextButton(onClick = {
+                                    openBrowser("https://aistudio.google.com/apikey")
+                                }) { Text("Get a Gemini API key", color = ink.assistant) }
                             }
                             if (cfg.geminiKey.isNotBlank()) {
                                 TextButton(onClick = {
@@ -1204,10 +1215,23 @@ internal fun DefaultAssistantPanel(
 
 @Composable
 internal fun AndroidControlPanel(
+    draft: PreferencesDraft,
     screenControlEnabled: Boolean,
     openAccessibilitySettings: () -> Unit,
 ) {
     val ink = LocalFloatingInk.current
+    val cfg = draft.current
+    var showAppAccessDialog by remember { mutableStateOf(false) }
+
+    val blockedCount = cfg.screenBlockedPackages.size
+    val allowedCount = cfg.screenAllowedPackages.size
+    val rulesSummary = when {
+        blockedCount == 0 && allowedCount == 0 -> "Default"
+        blockedCount > 0 && allowedCount > 0 -> "$blockedCount blocked, $allowedCount allowed"
+        blockedCount > 0 -> "$blockedCount blocked"
+        else -> "$allowedCount allowed"
+    }
+
     SectionHeading("Android control")
     SettingsRow(
         title = "Screen interaction",
@@ -1222,8 +1246,193 @@ internal fun AndroidControlPanel(
         onClick = openAccessibilitySettings,
     )
     if (!screenControlEnabled) {
-        Hint("Sideloaded app: if Android greys out the toggle, open App info → ⋮ → Allow restricted settings first.")
+        Hint("F-Droid / sideloaded install: if Android greys out the toggle, open App info → ⋮ → Allow restricted settings first.")
     }
+    HorizontalDivider(color = ink.line)
+    SettingsRow(
+        title = "App access rules",
+        subtitle = "Block extra apps or allow specific apps for Screen Control. System settings and credential managers stay protected.",
+        value = rulesSummary,
+        showChevron = true,
+        onClick = {
+            draft.loadInstalledApps()
+            showAppAccessDialog = true
+        },
+    )
+
+    if (showAppAccessDialog) {
+        ScreenAppRulesDialog(
+            draft = draft,
+            onDismiss = { showAppAccessDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun ScreenAppRulesDialog(
+    draft: PreferencesDraft,
+    onDismiss: () -> Unit,
+) {
+    val ink = LocalFloatingInk.current
+    val cfg = draft.current
+    val policy = cfg.screenAppPolicy()
+    var query by remember { mutableStateOf("") }
+
+    val mergedApps = remember(draft.installedApps, cfg.screenBlockedPackages, cfg.screenAllowedPackages) {
+        val byPkg = LinkedHashMap<String, InstalledAppEntry>()
+        for (app in draft.installedApps) byPkg[app.packageName] = app
+        for (pkg in (cfg.screenBlockedPackages + cfg.screenAllowedPackages).sorted()) {
+            if (pkg !in byPkg && !ScreenSafety.isAlwaysBlockedPackage(pkg)) {
+                byPkg[pkg] = InstalledAppEntry(label = pkg, packageName = pkg)
+            }
+        }
+        byPkg.values.sortedWith(
+            compareBy<InstalledAppEntry> { entry ->
+                when (ScreenSafety.evaluatePackage(entry.packageName, policy)) {
+                    ScreenPackageDecision.BLOCKED_BY_USER -> 0
+                    ScreenPackageDecision.ALLOWED_BY_USER -> 1
+                    ScreenPackageDecision.BLOCKED_BY_DEFAULT -> 2
+                    ScreenPackageDecision.ALLOWED_BY_DEFAULT -> 3
+                    ScreenPackageDecision.ALWAYS_BLOCKED -> 4
+                }
+            }.thenBy { it.label.lowercase() }.thenBy { it.packageName },
+        )
+    }
+
+    val trimmedQuery = query.trim().lowercase()
+    val visibleApps = remember(mergedApps, trimmedQuery) {
+        val filtered = if (trimmedQuery.isEmpty()) mergedApps
+        else mergedApps.filter {
+            it.label.lowercase().contains(trimmedQuery) || it.packageName.contains(trimmedQuery)
+        }
+        val canAddCustomPkg = trimmedQuery.isNotEmpty() &&
+            ScreenSafety.isValidPackageName(trimmedQuery) &&
+            !ScreenSafety.isAlwaysBlockedPackage(trimmedQuery) &&
+            mergedApps.none { it.packageName == trimmedQuery }
+        if (canAddCustomPkg) {
+            listOf(InstalledAppEntry(label = "Custom package", packageName = trimmedQuery)) + filtered
+        } else {
+            filtered
+        }
+    }
+
+    val hasOverrides = cfg.screenBlockedPackages.isNotEmpty() || cfg.screenAllowedPackages.isNotEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Screen Control app rules") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Hint("Tap any app to switch between Default, Blocked, or Allowed, or type an exact package name to add a non-launcher app. System settings, permission dialogs, and Real Assistant are always blocked.")
+                Field("Filter apps or enter package name", query) { query = it }
+                if (draft.installedAppsLoading && mergedApps.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.4.dp, color = ink.ink)
+                    }
+                } else if (visibleApps.isEmpty()) {
+                    Hint(if (trimmedQuery.isEmpty()) "No launchable user apps found." else "No matching apps.")
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                    ) {
+                        items(visibleApps, key = { it.packageName }) { app ->
+                            val decision = ScreenSafety.evaluatePackage(app.packageName, policy)
+                            var ruleMenu by remember(app.packageName) { mutableStateOf(false) }
+                            val statusLabel = when (decision) {
+                                ScreenPackageDecision.BLOCKED_BY_USER -> "Blocked"
+                                ScreenPackageDecision.ALLOWED_BY_USER -> "Allowed"
+                                ScreenPackageDecision.BLOCKED_BY_DEFAULT -> "Blocked (default)"
+                                ScreenPackageDecision.ALLOWED_BY_DEFAULT -> "Default"
+                                ScreenPackageDecision.ALWAYS_BLOCKED -> "Always blocked"
+                            }
+                            val statusColor = when (decision) {
+                                ScreenPackageDecision.BLOCKED_BY_USER,
+                                ScreenPackageDecision.ALWAYS_BLOCKED,
+                                -> ink.fail
+                                ScreenPackageDecision.ALLOWED_BY_USER -> ink.read
+                                ScreenPackageDecision.BLOCKED_BY_DEFAULT -> ink.write
+                                ScreenPackageDecision.ALLOWED_BY_DEFAULT -> ink.soft
+                            }
+                            Box {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { ruleMenu = true }
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = app.label,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = ink.ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = app.packageName,
+                                            fontSize = 11.5.sp,
+                                            fontFamily = FloatingInkCode,
+                                            color = ink.soft,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        text = statusLabel,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = statusColor,
+                                    )
+                                }
+                                DropdownMenu(expanded = ruleMenu, onDismissRequest = { ruleMenu = false }) {
+                                    val defaultText = if (ScreenSafety.isDefaultSensitivePackage(app.packageName)) {
+                                        "Default (blocked)"
+                                    } else {
+                                        "Default (allowed)"
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(defaultText) },
+                                        onClick = {
+                                            ruleMenu = false
+                                            draft.setScreenAppOverride(app.packageName, ScreenAppOverride.DEFAULT)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Block Screen Control", color = ink.fail) },
+                                        onClick = {
+                                            ruleMenu = false
+                                            draft.setScreenAppOverride(app.packageName, ScreenAppOverride.BLOCK)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Allow Screen Control", color = ink.read) },
+                                        onClick = {
+                                            ruleMenu = false
+                                            draft.setScreenAppOverride(app.packageName, ScreenAppOverride.ALLOW)
+                                        },
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = ink.line)
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = if (hasOverrides) {
+            {
+                TextButton(onClick = draft::clearScreenAppOverrides) {
+                    Text("Reset all", color = ink.fail)
+                }
+            }
+        } else null,
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        },
+    )
 }
 
 @Composable

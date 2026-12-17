@@ -8,6 +8,25 @@ data class AppCandidate(
     val packageName: String,
 )
 
+data class ScreenAppPolicy(
+    val blockedPackages: Set<String> = emptySet(),
+    val allowedPackages: Set<String> = emptySet(),
+) {
+    companion object {
+        val EMPTY = ScreenAppPolicy()
+    }
+}
+
+enum class ScreenAppOverride { DEFAULT, BLOCK, ALLOW }
+
+enum class ScreenPackageDecision {
+    ALWAYS_BLOCKED,
+    BLOCKED_BY_USER,
+    ALLOWED_BY_USER,
+    BLOCKED_BY_DEFAULT,
+    ALLOWED_BY_DEFAULT,
+}
+
 /**
  * Pure-Kotlin safety and ranking logic for Android screen interaction and app launch.
  * Kept free of Android framework types so it can be thoroughly unit-tested on the JVM.
@@ -17,7 +36,9 @@ object ScreenSafety {
     const val MAX_SNAPSHOT_BYTES = 6 * 1024
     const val MAX_APP_RESULTS = 10
 
-    private val blockedPackages = setOf(
+    // Self and core OS security boundaries that can never be overridden by user allowlists.
+    private val alwaysBlockedPackages = setOf(
+        "club.funnyhat.realassistant",
         "dev.realassistant",
         "com.android.settings",
         "com.android.packageinstaller",
@@ -28,6 +49,10 @@ object ScreenSafety {
         "com.android.systemui",
         "com.android.credentialmanager",
         "com.google.android.gms",
+    )
+
+    // Sensitive third-party packages blocked by default unless explicitly allowed by the user.
+    private val defaultSensitivePackages = setOf(
         // Password managers & authenticators
         "proton.android.pass",
         "com.nordpass.android.app.password.manager",
@@ -128,14 +153,65 @@ object ScreenSafety {
 
     private val wordRegex = Regex("[\\p{L}\\p{N}]+")
 
-    fun isBlockedPackage(pkg: String): Boolean {
-        val normalized = pkg.trim().lowercase(Locale.ROOT)
+    fun normalizePackageName(pkg: String): String = pkg.trim().lowercase(Locale.ROOT)
+
+    fun isAlwaysBlockedPackage(pkg: String): Boolean {
+        val normalized = normalizePackageName(pkg)
         if (normalized.isEmpty()) return true
-        if (blockedPackages.any { denied -> normalized == denied || normalized.startsWith("$denied.") }) {
-            return true
-        }
+        return matchesAnyPackage(normalized, alwaysBlockedPackages)
+    }
+
+    fun isDefaultSensitivePackage(pkg: String): Boolean {
+        val normalized = normalizePackageName(pkg)
+        if (normalized.isEmpty()) return true
+        if (matchesAnyPackage(normalized, defaultSensitivePackages)) return true
         return blockedKeywords.any { keyword -> normalized.contains(keyword) }
     }
+
+    fun evaluatePackage(
+        pkg: String,
+        policy: ScreenAppPolicy = ScreenAppPolicy.EMPTY,
+    ): ScreenPackageDecision {
+        val normalized = normalizePackageName(pkg)
+        if (normalized.isEmpty() || matchesAnyPackage(normalized, alwaysBlockedPackages)) {
+            return ScreenPackageDecision.ALWAYS_BLOCKED
+        }
+        val userBlocked = policy.blockedPackages.map(::normalizePackageName).filter { it.isNotEmpty() }.toSet()
+        if (normalized in userBlocked) {
+            return ScreenPackageDecision.BLOCKED_BY_USER
+        }
+        val userAllowed = policy.allowedPackages.map(::normalizePackageName).filter { it.isNotEmpty() }.toSet()
+        if (normalized in userAllowed) {
+            return ScreenPackageDecision.ALLOWED_BY_USER
+        }
+        if (isDefaultSensitivePackage(normalized)) {
+            return ScreenPackageDecision.BLOCKED_BY_DEFAULT
+        }
+        return ScreenPackageDecision.ALLOWED_BY_DEFAULT
+    }
+
+    fun isBlockedPackage(
+        pkg: String,
+        policy: ScreenAppPolicy = ScreenAppPolicy.EMPTY,
+    ): Boolean = when (evaluatePackage(pkg, policy)) {
+        ScreenPackageDecision.ALWAYS_BLOCKED,
+        ScreenPackageDecision.BLOCKED_BY_USER,
+        ScreenPackageDecision.BLOCKED_BY_DEFAULT,
+        -> true
+        ScreenPackageDecision.ALLOWED_BY_USER,
+        ScreenPackageDecision.ALLOWED_BY_DEFAULT,
+        -> false
+    }
+
+    fun isValidPackageName(pkg: String): Boolean {
+        val normalized = normalizePackageName(pkg)
+        return PACKAGE_NAME_REGEX.matches(normalized)
+    }
+
+    private val PACKAGE_NAME_REGEX = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")
+
+    private fun matchesAnyPackage(normalized: String, packages: Collection<String>): Boolean =
+        packages.any { target -> normalized == target || normalized.startsWith("$target.") }
 
     fun requiresConfirmation(action: String, label: String): Boolean {
         if (action.trim().lowercase(Locale.ROOT) !in confirmationActions) return false

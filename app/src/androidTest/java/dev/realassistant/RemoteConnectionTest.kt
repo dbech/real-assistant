@@ -3,6 +3,7 @@ package dev.realassistant
 import android.Manifest
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.zip.ZipFile
 import org.junit.Test
@@ -16,7 +17,10 @@ class RemoteConnectionTest {
         val services = pkg.services.orEmpty().associateBy { it.name }
         check(services.size == 3)
         val oauthService = checkNotNull(services["dev.realassistant.mcp.OAuthSignInService"])
-        check(!oauthService.exported && oauthService.foregroundServiceType == ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
+        check(!oauthService.exported)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            check(oauthService.foregroundServiceType == ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
+        }
         val voiceService = checkNotNull(services["dev.realassistant.voice.VoiceSessionService"])
         check(!voiceService.exported && voiceService.foregroundServiceType == ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         val a11yService = checkNotNull(services["dev.realassistant.device.AssistantAccessibilityService"])

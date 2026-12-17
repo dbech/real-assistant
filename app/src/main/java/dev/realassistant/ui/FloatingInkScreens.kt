@@ -211,6 +211,7 @@ internal fun HomeHistoryScreen(
                                 onOpenSettings = onOpenSettings,
                                 onToggleThemeQuick = onToggleThemeQuick,
                                 onOpenReplay = onOpenReplay,
+                                showEmptyCard = false,
                             )
                             Surface(
                                 modifier = Modifier.weight(0.5f).fillMaxHeight(),
@@ -240,6 +241,7 @@ internal fun HomeHistoryScreen(
                                     EmptyFloatingInkCard(
                                         modifier = Modifier.fillMaxSize(),
                                         voiceReady = voiceReady,
+                                        searching = query.isNotBlank(),
                                         onTalk = onStartOrResumeLive,
                                     )
                                 }
@@ -270,6 +272,7 @@ internal fun HomeHistoryScreen(
                             onOpenSettings = onOpenSettings,
                             onToggleThemeQuick = onToggleThemeQuick,
                             onOpenReplay = onOpenReplay,
+                            showEmptyCard = false,
                         )
                         Surface(
                             modifier = Modifier
@@ -303,6 +306,7 @@ internal fun HomeHistoryScreen(
                                 EmptyFloatingInkCard(
                                     modifier = Modifier.fillMaxSize(),
                                     voiceReady = voiceReady,
+                                    searching = query.isNotBlank(),
                                     onTalk = onStartOrResumeLive,
                                 )
                             }
@@ -348,6 +352,7 @@ private fun HistoryListPane(
     onOpenSettings: () -> Unit,
     onToggleThemeQuick: () -> Unit,
     onOpenReplay: (ConversationRecord) -> Unit,
+    showEmptyCard: Boolean = true,
 ) {
     val ink = LocalFloatingInk.current
     Column(modifier = modifier) {
@@ -472,14 +477,27 @@ private fun HistoryListPane(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentAlignment = Alignment.Center,
+                contentAlignment = if (showEmptyCard) Alignment.Center else Alignment.TopStart,
             ) {
-                EmptyFloatingInkCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    voiceReady = voiceReady,
-                    searching = query.isNotBlank(),
-                    onTalk = onStartOrResumeLive,
-                )
+                if (showEmptyCard) {
+                    EmptyFloatingInkCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        voiceReady = voiceReady,
+                        searching = query.isNotBlank(),
+                        onTalk = onStartOrResumeLive,
+                    )
+                } else {
+                    Text(
+                        text = if (query.isNotBlank()) {
+                            "No matching conversations."
+                        } else {
+                            "No saved conversations yet."
+                        },
+                        color = ink.soft,
+                        fontSize = 14.5.sp,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp),
+                    )
+                }
             }
         } else {
             LazyColumn(
@@ -665,7 +683,7 @@ private fun EmptyFloatingInkCard(
         Text(
             text = when {
                 searching -> "Try searching by thread title, tool name, or what was said."
-                else -> "Transcripts and every T3 tool call stay encrypted on this phone — never audio."
+                else -> "Saved history and tool logs stay encrypted on this phone — never audio."
             },
             fontSize = 13.5.sp,
             color = ink.soft,

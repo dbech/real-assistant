@@ -33,10 +33,11 @@ RELEASE_KEY_PASSWORD=...
    ```bash
    ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
    ```
-4. The signed APK is written to `app/build/outputs/apk/release/app-release.apk`.
-5. Compute its SHA-256 checksum:
+4. The signed APK is written to `app/build/outputs/apk/release/app-release.apk` (with the app's `LICENSE`, `THIRD_PARTY_LICENSES.md`, and bundled fonts' `OFL-1.1` texts packaged under `assets/licenses/`).
+5. Copy/rename it to the release filename first, then generate its SHA-256 checksum beside it so `sha256sum -c` verifies cleanly:
    ```bash
-   sha256sum app/build/outputs/apk/release/app-release.apk
+   cp app/build/outputs/apk/release/app-release.apk real-assistant-v0.2.0.apk
+   sha256sum real-assistant-v0.2.0.apk > real-assistant-v0.2.0.apk.sha256
    ```
 
 ### Unsigned Release APK (F-Droid Buildserver)
@@ -49,8 +50,8 @@ When `RELEASE_STORE_*` variables are unset, `:app:assembleRelease` produces `app
    git tag -a v0.2.0 -m "Release v0.2.0"
    git push origin v0.2.0
    ```
-2. Create a GitHub Release on `dbech/real-assistant` and attach:
-   - `real-assistant-v0.2.0.apk` (renamed from `app-release.apk`)
+2. Create a GitHub Release on `dbech/real-assistant` for that tag, link the matching tagged source (`https://github.com/dbech/real-assistant/releases/tag/v0.2.0`) in the release notes (GitHub also attaches the tagged source archive automatically for AGPL §6 compliance), and upload:
+   - `real-assistant-v0.2.0.apk`
    - `real-assistant-v0.2.0.apk.sha256`
 3. **Obtainium users** can install and auto-update directly by adding:
    - App source URL: `https://github.com/dbech/real-assistant`
@@ -73,6 +74,9 @@ Categories:
   - System
   - Connectivity
 License: AGPL-3.0-or-later
+AntiFeatures:
+  NonFreeNet:
+    en-US: Connects to hosted third-party voice AI providers (Google Gemini Live, OpenAI Realtime, xAI Grok Voice) unless configured with a self-hosted custom wss:// endpoint, and links to Google AI Studio for Gemini API keys.
 AuthorName: Daniel Bech
 WebSite: https://real-assistant.funnyhat.club
 SourceCode: https://github.com/dbech/real-assistant

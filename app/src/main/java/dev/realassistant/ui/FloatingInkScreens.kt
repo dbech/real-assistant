@@ -683,7 +683,7 @@ private fun EmptyFloatingInkCard(
         Text(
             text = when {
                 searching -> "Try searching by thread title, tool name, or what was said."
-                else -> "Transcripts and every T3 tool call stay encrypted on this phone — never audio."
+                else -> "Saved history and tool logs stay encrypted on this phone — never audio."
             },
             fontSize = 13.5.sp,
             color = ink.soft,

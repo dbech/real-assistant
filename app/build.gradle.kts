@@ -1,3 +1,10 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 import java.util.Properties
 
 plugins {
@@ -79,6 +86,48 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+abstract class CopyLicensesTask : DefaultTask() {
+    @get:InputFile
+    abstract val licenseFile: RegularFileProperty
+
+    @get:InputFile
+    abstract val thirdPartyFile: RegularFileProperty
+
+    @get:InputDirectory
+    abstract val licensesDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().dir("licenses").asFile
+        out.deleteRecursively()
+        out.mkdirs()
+        licenseFile.get().asFile.copyTo(out.resolve("LICENSE"), overwrite = true)
+        thirdPartyFile.get().asFile.copyTo(out.resolve("THIRD_PARTY_LICENSES.md"), overwrite = true)
+        licensesDir.get().asFile.listFiles()
+            ?.filter { it.isFile }
+            ?.sortedBy { it.name }
+            ?.forEach { it.copyTo(out.resolve(it.name), overwrite = true) }
+    }
+}
+
+val copyLicenseAssets = tasks.register<CopyLicensesTask>("copyLicenseAssets") {
+    licenseFile.set(rootProject.layout.projectDirectory.file("LICENSE"))
+    thirdPartyFile.set(rootProject.layout.projectDirectory.file("THIRD_PARTY_LICENSES.md"))
+    licensesDir.set(rootProject.layout.projectDirectory.dir("LICENSES"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            copyLicenseAssets,
+            CopyLicensesTask::outputDir,
+        )
     }
 }
 

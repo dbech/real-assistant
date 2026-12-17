@@ -172,16 +172,4 @@ class SettingsTest {
         assertEquals(setOf("com.example.app"), sanitized.screenBlockedPackages)
         assertEquals(setOf("com.ok.app"), sanitized.screenAllowedPackages)
     }
-
-    @Test fun googleOAuthClientChangeDetectsCredentialEditsButAllowsProjectIdUpdates() {
-        val base = Settings(
-            googleClientId = "cid-1.apps.googleusercontent.com",
-            googleClientSecret = "sec-1",
-            googleProjectId = "proj-1",
-        )
-        assertTrue(base.hasSameGoogleOAuthClientAs(base.copy(googleProjectId = "proj-2")))
-        assertTrue(base.hasSameGoogleOAuthClientAs(base.copy(googleClientId = " cid-1.apps.googleusercontent.com ")))
-        assertFalse(base.hasSameGoogleOAuthClientAs(base.copy(googleClientId = "cid-2.apps.googleusercontent.com")))
-        assertFalse(base.hasSameGoogleOAuthClientAs(base.copy(googleClientSecret = "sec-2")))
-    }
 }

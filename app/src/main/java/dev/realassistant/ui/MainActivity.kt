@@ -168,25 +168,16 @@ internal class PreferencesDraft(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun saveVoice(markOnboardingDone: Boolean = false) {
-        val draft = current.copy(
-            googleClientId = current.googleClientId.trim(),
-            googleClientSecret = current.googleClientSecret.trim(),
-            googleProjectId = current.googleProjectId.trim(),
-        )
-        val savedNext = update { base ->
-            val keepGoogleTokens = draft.hasSameGoogleOAuthClientAs(base)
-            val nextTokens = if (keepGoogleTokens) base.googleOAuth else null
-            val next = draft.copy(
+        val draft = current
+        update { base ->
+            draft.copy(
                 hosts = base.hosts,
-                googleOAuth = nextTokens,
+                googleOAuth = base.googleOAuth,
+                screenBlockedPackages = base.screenBlockedPackages,
+                screenAllowedPackages = base.screenAllowedPackages,
+                onboardingDone = base.onboardingDone || markOnboardingDone || draft.isVoiceReady(),
             )
-            next.copy(onboardingDone = base.onboardingDone || markOnboardingDone || next.isVoiceReady())
         }
-        current = current.copy(
-            googleClientId = savedNext.googleClientId,
-            googleClientSecret = savedNext.googleClientSecret,
-            googleProjectId = savedNext.googleProjectId,
-        )
         if (current.isVoiceReady()) refreshModels()
     }
 
@@ -663,7 +654,7 @@ internal class PreferencesDraft(app: Application) : AndroidViewModel(app) {
                     googleClientId = clientIdInput,
                     googleClientSecret = clientSecretInput,
                     googleProjectId = projectIdInput,
-                    onboardingDone = base.onboardingDone || true,
+                    onboardingDone = true,
                 )
             }
             current = current.copy(

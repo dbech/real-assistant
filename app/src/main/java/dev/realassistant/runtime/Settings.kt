@@ -99,10 +99,6 @@ data class Settings(
     fun effectiveGoogleClientSecret(): String = googleClientSecret.trim().ifBlank { BuildConfig.GOOGLE_OAUTH_CLIENT_SECRET }
     fun effectiveGoogleProjectId(): String = googleProjectId.trim().ifBlank { BuildConfig.GOOGLE_OAUTH_PROJECT_ID }
 
-    fun hasSameGoogleOAuthClientAs(other: Settings): Boolean =
-        effectiveGoogleClientId() == other.effectiveGoogleClientId() &&
-            effectiveGoogleClientSecret() == other.effectiveGoogleClientSecret()
-
     fun isVoiceReady(): Boolean = when (voiceBackend) {
         VoiceBackend.GEMINI -> googleOAuth != null || geminiKey.isNotBlank()
         VoiceBackend.OPENAI -> openAiKey.isNotBlank()

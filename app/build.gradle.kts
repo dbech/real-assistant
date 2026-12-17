@@ -10,18 +10,29 @@ val localProps = Properties().apply {
     if (file.isFile) file.inputStream().use(::load)
 }
 
-fun localConfig(key: String): String =
+fun rawLocalConfig(key: String): String =
     (localProps.getProperty(key) ?: System.getenv(key).orEmpty()).trim()
         .replace("\r", "").replace("\n", "")
-        .replace("\\", "\\\\").replace("\"", "\\\"")
+
+fun localConfig(key: String): String =
+    rawLocalConfig(key).replace("\\", "\\\\").replace("\"", "\\\"")
+
+val releaseStoreFile = rawLocalConfig("RELEASE_STORE_FILE")
+val releaseStorePassword = rawLocalConfig("RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = rawLocalConfig("RELEASE_KEY_ALIAS")
+val releaseKeyPassword = rawLocalConfig("RELEASE_KEY_PASSWORD")
+val hasReleaseSigning = releaseStoreFile.isNotEmpty() &&
+    releaseStorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty()
 
 android {
     namespace = "dev.realassistant"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.realassistant"
-        minSdk = 35
+        applicationId = "club.funnyhat.realassistant"
+        minSdk = 33
         targetSdk = 36
         versionCode = 2
         versionName = "0.2.0"
@@ -29,6 +40,36 @@ android {
         buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"${localConfig("GOOGLE_OAUTH_CLIENT_ID")}\"")
         buildConfigField("String", "GOOGLE_OAUTH_CLIENT_SECRET", "\"${localConfig("GOOGLE_OAUTH_CLIENT_SECRET")}\"")
         buildConfigField("String", "GOOGLE_OAUTH_PROJECT_ID", "\"${localConfig("GOOGLE_OAUTH_PROJECT_ID")}\"")
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            // Keep VCS metadata out of release APKs for F-Droid reproducible builds.
+            vcsInfo {
+                include = false
+            }
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
     }
 
     buildFeatures {

@@ -10,6 +10,8 @@ class ScreenSafetyTest {
     @Test
     fun blocksDenylistedSystemAndSelfPackages() {
         val blocked = listOf(
+            "club.funnyhat.realassistant",
+            "club.funnyhat.realassistant.debug",
             "dev.realassistant",
             "dev.realassistant.debug",
             "com.android.settings",
@@ -67,6 +69,45 @@ class ScreenSafetyTest {
         for (pkg in allowed) {
             assertFalse("Expected '$pkg' to be allowed", ScreenSafety.isBlockedPackage(pkg))
         }
+    }
+
+    @Test
+    fun userPolicyOverridesDefaultAppsButNeverOverridesAlwaysBlockedPackages() {
+        val policy = ScreenAppPolicy(
+            blockedPackages = setOf("com.spotify.music", "org.thoughtcrime.securesms"),
+            allowedPackages = setOf(
+                "com.example.wallet",
+                "com.anz.android",
+                "club.funnyhat.realassistant",
+                "com.android.settings",
+                "com.spotify.music",
+            ),
+        )
+
+        // User blocklist uses exact package match and wins over user allowlist
+        assertEquals(ScreenPackageDecision.BLOCKED_BY_USER, ScreenSafety.evaluatePackage("com.spotify.music", policy))
+        assertTrue(ScreenSafety.isBlockedPackage("com.spotify.music", policy))
+        assertEquals(ScreenPackageDecision.ALLOWED_BY_DEFAULT, ScreenSafety.evaluatePackage("com.spotify.music.sub", policy))
+        assertFalse(ScreenSafety.isBlockedPackage("com.spotify.music.sub", policy))
+        assertTrue(ScreenSafety.isBlockedPackage("org.thoughtcrime.securesms", policy))
+
+        // User allowlist overrides default sensitive matches via exact match only
+        assertEquals(ScreenPackageDecision.ALLOWED_BY_USER, ScreenSafety.evaluatePackage("com.example.wallet", policy))
+        assertFalse(ScreenSafety.isBlockedPackage("com.example.wallet", policy))
+        assertEquals(ScreenPackageDecision.BLOCKED_BY_DEFAULT, ScreenSafety.evaluatePackage("com.example.wallet.sub", policy))
+        assertTrue(ScreenSafety.isBlockedPackage("com.example.wallet.sub", policy))
+        assertFalse(ScreenSafety.isBlockedPackage("com.anz.android", policy))
+
+        // Package name validation for custom manual rules
+        assertTrue(ScreenSafety.isValidPackageName("com.example.app_1"))
+        assertFalse(ScreenSafety.isValidPackageName("notapackage"))
+        assertFalse(ScreenSafety.isValidPackageName("com.example..app"))
+
+        // Core OS boundaries and self package can never be overridden
+        assertEquals(ScreenPackageDecision.ALWAYS_BLOCKED, ScreenSafety.evaluatePackage("club.funnyhat.realassistant", policy))
+        assertTrue(ScreenSafety.isBlockedPackage("club.funnyhat.realassistant", policy))
+        assertEquals(ScreenPackageDecision.ALWAYS_BLOCKED, ScreenSafety.evaluatePackage("com.android.settings", policy))
+        assertTrue(ScreenSafety.isBlockedPackage("com.android.settings", policy))
     }
 
     @Test

@@ -4,10 +4,12 @@ import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import dev.realassistant.runtime.SettingsStore
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
@@ -56,6 +58,11 @@ class AssistantAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        Thread { currentAppPolicy() }.apply {
+            name = "real-assistant-a11y-policy"
+            isDaemon = true
+            start()
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -93,7 +100,9 @@ class AssistantAccessibilityService : AccessibilityService() {
         if (isDeviceLocked()) {
             return error("Unlock your phone before reading the screen.")
         }
-        val candidateRoots = collectApplicationRoots()
+        val policy = currentAppPolicy()
+            ?: return error("Could not load Screen Control app rules. Open Real Assistant and try again.")
+        val candidateRoots = collectApplicationRoots(policy)
         if (candidateRoots.roots.isEmpty()) {
             val message = if (candidateRoots.sawBlockedWindow) {
                 "Screen reading is blocked for this app for privacy and security."
@@ -123,11 +132,11 @@ class AssistantAccessibilityService : AccessibilityService() {
 
         fun emitNode(node: AccessibilityNodeInfo, nodePkg: String, depth: Int): Boolean {
             if (depth > MAX_TREE_DEPTH) return false
-            if (!node.isVisibleToUser || node.isPassword || node.isAccessibilityDataSensitive) {
+            if (!node.isVisibleToUser || node.isPassword || node.isSensitiveData()) {
                 return false
             }
             val effectivePkg = node.packageName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: nodePkg
-            if (ScreenSafety.isBlockedPackage(effectivePkg)) return false
+            if (ScreenSafety.isBlockedPackage(effectivePkg, policy)) return false
 
             if (cachedNodes.size >= ScreenSafety.MAX_SNAPSHOT_NODES) {
                 truncated = true
@@ -151,7 +160,7 @@ class AssistantAccessibilityService : AccessibilityService() {
             val interactive = clickable || longClickable || editable || scrollable || checkable
 
             val aggregatedLabel = if (interactive && ownText.isEmpty() && ownDesc.isEmpty()) {
-                collectDescendantLabel(node, effectivePkg, 0)
+                collectDescendantLabel(node, effectivePkg, 0, policy)
             } else {
                 ""
             }
@@ -271,7 +280,11 @@ class AssistantAccessibilityService : AccessibilityService() {
                 error("The active app or window changed since the last snapshot. Call device_screen_read again."),
             )
         }
-        if (ScreenSafety.isBlockedPackage(fg.packageName) || ScreenSafety.isBlockedPackage(cached.packageName)) {
+        val policy = currentAppPolicy()
+            ?: return@synchronized ScreenActionCheck.Rejected(
+                error("Could not load Screen Control app rules. Open Real Assistant and try again."),
+            )
+        if (ScreenSafety.isBlockedPackage(fg.packageName, policy) || ScreenSafety.isBlockedPackage(cached.packageName, policy)) {
             return@synchronized ScreenActionCheck.Rejected(
                 error("Screen interaction is blocked for this app for privacy and security."),
             )
@@ -283,7 +296,7 @@ class AssistantAccessibilityService : AccessibilityService() {
             )
         }
         val livePkg = cached.node.packageName?.toString()?.trim().orEmpty()
-        if (livePkg.isEmpty() || livePkg != cached.packageName || ScreenSafety.isBlockedPackage(livePkg)) {
+        if (livePkg.isEmpty() || livePkg != cached.packageName || ScreenSafety.isBlockedPackage(livePkg, policy)) {
             return@synchronized ScreenActionCheck.Rejected(
                 error("Screen interaction is blocked for this app for privacy and security."),
             )
@@ -291,10 +304,10 @@ class AssistantAccessibilityService : AccessibilityService() {
         if (cached.isPassword || cached.node.isPassword) {
             return@synchronized ScreenActionCheck.Rejected(error("Cannot interact with a password field."))
         }
-        if (cached.node.isAccessibilityDataSensitive) {
+        if (cached.node.isSensitiveData()) {
             return@synchronized ScreenActionCheck.Rejected(error("Cannot interact with a sensitive screen element."))
         }
-        val liveLabel = effectiveNodeLabel(cached.node, livePkg)
+        val liveLabel = effectiveNodeLabel(cached.node, livePkg, policy)
         val checkLabel = combineLabelParts(cached.label, liveLabel)
         val unlabeledClick = normalizedAction in setOf("click", "long_click") && liveLabel.isBlank()
         if (ScreenSafety.requiresConfirmation(normalizedAction, checkLabel) || unlabeledClick) {
@@ -410,7 +423,9 @@ class AssistantAccessibilityService : AccessibilityService() {
         if (isDeviceLocked()) {
             return error("Unlock your phone before controlling the screen.")
         }
-        if (isForegroundBlockedForGlobalAction()) {
+        val policy = currentAppPolicy()
+            ?: return error("Could not load Screen Control app rules. Open Real Assistant and try again.")
+        if (isForegroundBlockedForGlobalAction(policy)) {
             return error("Global screen actions are blocked for the current protected window.")
         }
         val normalized = action.trim().lowercase(Locale.ROOT)
@@ -429,7 +444,7 @@ class AssistantAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun isForegroundBlockedForGlobalAction(): Boolean {
+    private fun isForegroundBlockedForGlobalAction(policy: ScreenAppPolicy): Boolean {
         val allWindows = runCatching { windows }.getOrNull().orEmpty()
         if (allWindows.isNotEmpty()) {
             return when (val choice = selectForegroundWindow(allWindows)) {
@@ -439,7 +454,7 @@ class AssistantAccessibilityService : AccessibilityService() {
                     if (root == null) return true
                     val pkg = root.packageName?.toString()?.trim().orEmpty()
                     safeRecycle(root)
-                    pkg.isEmpty() || (pkg != packageName && ScreenSafety.isBlockedPackage(pkg))
+                    pkg.isEmpty() || (pkg != packageName && ScreenSafety.isBlockedPackage(pkg, policy))
                 }
                 ForegroundWindowChoice.BlockedSystem -> {
                     for (window in allWindows) safeRecycle(window)
@@ -454,7 +469,7 @@ class AssistantAccessibilityService : AccessibilityService() {
         val activeRoot = runCatching { rootInActiveWindow }.getOrNull() ?: return true
         val activePkg = activeRoot.packageName?.toString()?.trim().orEmpty()
         safeRecycle(activeRoot)
-        return activePkg.isEmpty() || (activePkg != packageName && ScreenSafety.isBlockedPackage(activePkg))
+        return activePkg.isEmpty() || (activePkg != packageName && ScreenSafety.isBlockedPackage(activePkg, policy))
     }
 
     private data class WindowRoot(val root: AccessibilityNodeInfo, val windowId: Int, val packageName: String)
@@ -490,7 +505,7 @@ class AssistantAccessibilityService : AccessibilityService() {
      * Collects ONLY the single focused/active application window so a blocked foreground app
      * or system overlay never falls through to leak another split-screen or background app's content.
      */
-    private fun collectApplicationRoots(): CollectedRoots {
+    private fun collectApplicationRoots(policy: ScreenAppPolicy): CollectedRoots {
         val allWindows = runCatching { windows }.getOrNull().orEmpty()
         if (allWindows.isNotEmpty()) {
             return when (val choice = selectForegroundWindow(allWindows)) {
@@ -503,7 +518,7 @@ class AssistantAccessibilityService : AccessibilityService() {
                         return CollectedRoots(emptyList(), true)
                     }
                     val pkg = root.packageName?.toString()?.trim().orEmpty()
-                    if (pkg.isEmpty() || ScreenSafety.isBlockedPackage(pkg)) {
+                    if (pkg.isEmpty() || ScreenSafety.isBlockedPackage(pkg, policy)) {
                         safeRecycle(root)
                         return CollectedRoots(emptyList(), true)
                     }
@@ -522,7 +537,7 @@ class AssistantAccessibilityService : AccessibilityService() {
 
         val activeRoot = runCatching { rootInActiveWindow }.getOrNull() ?: return CollectedRoots(emptyList(), false)
         val activePkg = activeRoot.packageName?.toString()?.trim().orEmpty()
-        if (activePkg.isEmpty() || ScreenSafety.isBlockedPackage(activePkg)) {
+        if (activePkg.isEmpty() || ScreenSafety.isBlockedPackage(activePkg, policy)) {
             safeRecycle(activeRoot)
             return CollectedRoots(emptyList(), true)
         }
@@ -594,7 +609,12 @@ class AssistantAccessibilityService : AccessibilityService() {
         return obj
     }
 
-    private fun collectDescendantLabel(node: AccessibilityNodeInfo, parentPkg: String, depth: Int): String {
+    private fun collectDescendantLabel(
+        node: AccessibilityNodeInfo,
+        parentPkg: String,
+        depth: Int,
+        policy: ScreenAppPolicy,
+    ): String {
         if (depth >= MAX_LABEL_DESCENDANT_DEPTH) return ""
         val parts = mutableListOf<String>()
         val count = node.childCount
@@ -602,9 +622,9 @@ class AssistantAccessibilityService : AccessibilityService() {
             if (parts.sumOf { it.length } >= MAX_TEXT_CHARS) break
             val child = node.getChild(i) ?: continue
             try {
-                if (!child.isVisibleToUser || child.isPassword || child.isAccessibilityDataSensitive) continue
+                if (!child.isVisibleToUser || child.isPassword || child.isSensitiveData()) continue
                 val childPkg = child.packageName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: parentPkg
-                if (ScreenSafety.isBlockedPackage(childPkg)) continue
+                if (ScreenSafety.isBlockedPackage(childPkg, policy)) continue
                 val childText = child.text?.toString()?.trim().orEmpty()
                 val childDesc = child.contentDescription?.toString()?.trim().orEmpty()
                 if (childText.isNotEmpty()) {
@@ -612,7 +632,7 @@ class AssistantAccessibilityService : AccessibilityService() {
                 } else if (childDesc.isNotEmpty()) {
                     parts.add(childDesc)
                 } else {
-                    val nested = collectDescendantLabel(child, childPkg, depth + 1)
+                    val nested = collectDescendantLabel(child, childPkg, depth + 1, policy)
                     if (nested.isNotEmpty()) parts.add(nested)
                 }
             } finally {
@@ -622,11 +642,15 @@ class AssistantAccessibilityService : AccessibilityService() {
         return parts.joinToString(" ").take(MAX_TEXT_CHARS)
     }
 
-    private fun effectiveNodeLabel(node: AccessibilityNodeInfo, nodePkg: String): String {
+    private fun effectiveNodeLabel(
+        node: AccessibilityNodeInfo,
+        nodePkg: String,
+        policy: ScreenAppPolicy,
+    ): String {
         val text = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
         val hint = node.hintText?.toString()?.trim().orEmpty()
-        val nested = if (text.isEmpty() && desc.isEmpty()) collectDescendantLabel(node, nodePkg, 0) else ""
+        val nested = if (text.isEmpty() && desc.isEmpty()) collectDescendantLabel(node, nodePkg, 0, policy) else ""
         return combineLabelParts(text, desc, hint, nested)
     }
 
@@ -662,6 +686,9 @@ class AssistantAccessibilityService : AccessibilityService() {
         runCatching { window?.recycle() }
     }
 
+    private fun AccessibilityNodeInfo.isSensitiveData(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && isAccessibilityDataSensitive
+
     private fun actionOk(action: String, nodeId: String, pkg: String): JSONObject =
         JSONObject()
             .put("ok", true)
@@ -672,10 +699,22 @@ class AssistantAccessibilityService : AccessibilityService() {
     private fun error(message: String): JSONObject =
         JSONObject().put("isError", true).put("message", message)
 
+    private fun currentAppPolicy(): ScreenAppPolicy? {
+        appPolicy?.let { return it }
+        return runCatching { SettingsStore(applicationContext).read().screenAppPolicy() }.getOrNull()
+    }
+
     companion object {
         @Volatile
         var instance: AssistantAccessibilityService? = null
             private set
+
+        @Volatile
+        private var appPolicy: ScreenAppPolicy? = null
+
+        fun updateAppPolicy(policy: ScreenAppPolicy) {
+            appPolicy = policy
+        }
 
         val isRunning: Boolean
             get() = instance != null

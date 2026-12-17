@@ -1,0 +1,10 @@
+Real Assistant is an open-source digital voice assistant for Android 13+ with bring-your-own voice API keys, optional on-device Screen Control, and optional remote T3 Code integration.
+
+Features:
+- Multi-provider real-time voice: connect directly to Gemini Live, OpenAI Realtime, xAI Grok Voice, or any Gemini Live-compatible wss:// endpoint.
+- Bring your own API keys: use your own Gemini, OpenAI, or xAI API key directly—no intermediary relay server.
+- Default digital assistant integration: trigger hands-free via Android's digital assistant gesture or tap Talk now, with hardware echo cancellation and barge-in interruption.
+- Background voice calls: runs in an ongoing microphone foreground service with quick Mute and End notification controls so you can switch apps mid-conversation.
+- Optional on-device Android control: launch apps, set timers/alarms, control media, start navigation, and optionally enable Accessibility Screen Control to read visible controls and interact inside apps—with fail-closed lockscreen protection, always-blocked system/credential packages, per-user app blocklist/allowlist rules, and explicit on-screen approval for sensitive actions.
+- Optional T3 Code control: pair remote T3 Code hosts over HTTPS (OAuth 2.0 + PKCE or one-time pairing codes) to list projects, search threads, and manage coding runs by voice.
+- Local-only encrypted storage: credentials and optional conversation transcripts (never raw audio) are encrypted on-device with Android Keystore.

@@ -1,19 +1,19 @@
 # Real Assistant
 
-An Android 15+ digital assistant for voice conversations, with optional control of
-existing T3 Code hosts and on-device Android apps. Hold Power on an unlocked phone or
-tap **Talk now**. Voice starts independently of T3. The phone opens outbound connections
-only. Projects, coding agents, code execution, approvals and thread history stay on
-their hosts.
+An open-source Android 13+ (API 33+) digital assistant for real-time voice conversations,
+with optional control of existing T3 Code hosts and on-device Android apps. Hold Power on
+an unlocked phone or tap **Talk now**. Voice starts independently of T3. The phone opens
+outbound connections only. Projects, coding agents, code execution, approvals and thread
+history stay on their hosts.
 
 ## Set up voice
 
 1. Open Real Assistant and walk through the 3-step setup (or open **Settings**):
-   - **Gemini Live** — sign in with a Google OAuth Desktop client ID (auto-refreshed
-     `Authorization: Bearer`) or enter a Gemini API key. Available live models are
-     discovered automatically via `/v1beta/models` (`bidiGenerateContent`), and core
-     prebuilt voices via `/v1beta/voices` with gender filtering and one-shot voice
-     preview.
+   - **Gemini Live** — enter a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
+     (personal builds configured with a Google OAuth Desktop client ID in `local.properties`
+     also support auto-refreshed `Authorization: Bearer` sign-in). Available live models are
+     discovered automatically via `/v1beta/models` (`bidiGenerateContent`), and core prebuilt
+     voices via `/v1beta/voices` with gender filtering and one-shot voice preview.
    - **OpenAI Realtime** — enter an OpenAI API key (`platform.openai.com`). Available
      GA realtime models (`gpt-realtime`, `gpt-realtime-mini`) are discovered
      automatically via `/v1/models`, with selectable voice and speech speed.
@@ -21,13 +21,14 @@ their hosts.
      with selectable Grok voices (`eve`, `ara`, `rex`, `sal`, `leo`).
    - **Custom** — connect to any Gemini Live compatible `wss://` endpoint with an
      optional key and model ID.
-2. To enable **Sign in with Google** in the app, configure Google OAuth Desktop client
-   credentials at build time via `local.properties` (or environment variables):
-   `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` (optional), and
-   `GOOGLE_OAUTH_PROJECT_ID` (optional quota/billing project header). Without a
-   configured client ID, Gemini setup defaults directly to API key entry. `local.properties`
-   and built `*.apk` files are gitignored—never commit or distribute APKs built with
-   a personal OAuth secret.
+2. **Optional Google OAuth (personal builds only):** Public / F-Droid builds use Gemini
+   API keys directly and do not ship a shared Google OAuth client ID (Google enforces a
+   100-user cap, annual CASA audits for `cloud-platform`, and project-level billing on
+   shared clients). For personal builds, configure `GOOGLE_OAUTH_CLIENT_ID`,
+   `GOOGLE_OAUTH_CLIENT_SECRET` (optional), and `GOOGLE_OAUTH_PROJECT_ID` (optional) at
+   build time via `local.properties` or environment variables. `local.properties` and
+   built `*.apk` files are gitignored—never commit or distribute APKs built with personal
+   OAuth credentials.
 3. Grant microphone access and select **Default assistant**, then tap **Talk now** (or
    long-press Power). Wait for **Listening**; interrupt a reply anytime by speaking.
 4. Active conversations run inside a foreground microphone service so you can switch
@@ -46,11 +47,18 @@ and are wired in [LiveSessionManager](app/src/main/java/dev/realassistant/ui/Liv
 
 - **Screen control (optional):** enable **Real Assistant Screen Control** in Android
   Accessibility settings to let the assistant list/launch apps, set timers/alarms,
-  start navigation, and read or interact with visible controls on screen. Screen reads
-  and actions fail closed while the phone is locked, when a system dialog/shade is
-  focused, or in blocked sensitive packages (system settings, permission/credential
-  managers, password managers, wallets, and banking apps). Sensitive or unlabeled taps
-  require explicit in-app **Allow** confirmation bound to the target control's label.
+  start navigation, and read or interact with visible controls on screen.
+  - **F-Droid / sideloaded installs:** if Android greys out the Accessibility toggle,
+    open **App info → ⋮ → Allow restricted settings** first, then return to Accessibility
+    settings.
+  - **Fail-closed protections & per-user app rules:** screen reads and actions fail closed
+    while the phone is locked, when a system dialog/shade is focused, or inside blocked
+    packages. Core OS security apps (Settings, package installers, permission/credential
+    managers, SystemUI) and Real Assistant itself are **always blocked**. Known password
+    managers, wallets, and banking apps are blocked by default, and you can block extra
+    apps or explicitly allow non-system apps under **Settings → Android control → App access rules**.
+    Sensitive or unlabeled taps require explicit in-app **Allow** confirmation bound to
+    the target control's label.
 - **Conversation history:** when enabled in **Settings**, encrypted transcripts and
   tool-call records (never audio) are stored locally using Android Keystore, with
   searchable replay and configurable retention (up to 200 recent conversations).
@@ -97,11 +105,36 @@ enumerate account environments.
   upgrading an older installation retains existing paired credentials under T3 Code's
   server-side permissions and linked environment routing.
 - Android Keystore protects stored voice keys, OAuth tokens, and paired T3 credentials.
-  The app sends speech and requested tool results to your chosen voice provider.
-  Use a provider you trust to request thread actions. Review coding approvals on the host.
-  This debug build is intended for testing on a trusted device.
-- Updating the APK preserves encrypted settings. Clearing app data or uninstalling
-  erases pairings. Revoke the old host session separately in T3 Code.
+  Review coding approvals on the host.
+- Updating `club.funnyhat.realassistant` (signed with the same key) preserves encrypted
+  settings. Clearing app data or uninstalling erases pairings—revoke the old host session
+  separately in T3 Code. *(Note: moving from pre-release `dev.realassistant` debug builds
+  to `club.funnyhat.realassistant` installs as a separate app on Android and requires
+  one-time re-setup of voice credentials, T3 pairings, and Screen Control.)*
+
+## Threat model & prompt-injection disclosure
+
+Real Assistant has no developer-operated backend—your phone connects directly to the cloud
+voice provider and any T3 Code hosts you configure. Understand these trust boundaries before
+enabling Screen Control or T3 Code:
+
+- **What your cloud voice provider sees:** during an active session, your chosen voice
+  provider (Google Gemini, OpenAI, xAI, or your custom `wss://` endpoint) receives your
+  live speech audio, any screen-read UI node summaries returned by `device_screen_read`,
+  and any tool outputs returned by your paired T3 Code hosts. Only configure a voice
+  provider you trust with that data.
+- **Indirect prompt injection:** text displayed inside third-party apps, web pages,
+  notifications, messages, or remote coding threads is untrusted input. Although Real
+  Assistant marks screen snapshots as `untrustedScreenContent`, blocks OS settings/self/sensitive
+  packages, rate-limits screen actions, and requires explicit in-app confirmation for
+  sensitive or unlabeled taps, a malicious page or message could still attempt to steer
+  the voice model into calling allowed tools or reading visible screen text.
+  - Block any messaging, email, or work apps you do not want readable under
+    **Settings → Android control → App access rules**.
+  - Never approve a Screen Control confirmation prompt unless it matches what you asked for.
+  - Pair T3 Code hosts at the lowest permission tier you need.
+
+For vulnerability reporting and deeper security details, see [SECURITY.md](SECURITY.md).
 
 ## GrapheneOS power button
 
@@ -128,15 +161,15 @@ the corresponding setting name. OS revisions may change this behavior.
 
 ## Build and verify
 
-Use Android SDK platform 37 and JDK 21 or 25. Set `ANDROID_HOME` and put
+Use Android SDK platform 36 and JDK 21 or 25. Set `ANDROID_HOME` and put
 the SDK platform tools on PATH.
 
 ```powershell
 .\gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
 adb -d install -r app/build/outputs/apk/debug/app-debug.apk
 adb -d install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb -d shell am instrument -w dev.realassistant.test/androidx.test.runner.AndroidJUnitRunner
-adb -d uninstall dev.realassistant.test
+adb -d shell am instrument -w club.funnyhat.realassistant.test/androidx.test.runner.AndroidJUnitRunner
+adb -d uninstall club.funnyhat.realassistant.test
 ```
 
 The JVM tests use simulated T3 and voice endpoints and verify pairing, 1-to-1 tool
@@ -147,3 +180,24 @@ The optional live Gemini test requires `REAL_ASSISTANT_TEST_KEY_FILE` and
 `REAL_ASSISTANT_TEST_PCM_FILE`. Use raw 16 kHz mono PCM16LE asking to list
 T3 projects and run `:app:testDebugUnitTest --tests '*LiveAccountTest' --rerun`.
 It sends the recording and a fictional project to Gemini and uses API quota.
+
+## Releases & Distribution
+
+Release signing, GitHub Releases, Obtainium, IzzyOnDroid, and F-Droid (`fdroiddata`)
+instructions are documented in [RELEASING.md](RELEASING.md). Store listing metadata lives
+under `fastlane/metadata/android/en-US/`.
+
+## License
+
+Copyright © 2026 Daniel Bech.
+
+Real Assistant is free software licensed under the **GNU Affero General Public License
+v3.0 or later (`AGPL-3.0-or-later`)** — see [LICENSE](LICENSE). Any modified version you
+distribute—or offer to users interacting remotely over a network (AGPL §13)—must make its
+corresponding source available under the same license.
+
+**Commercial dual-licensing:** If you want to distribute or integrate Real Assistant under
+proprietary or non-AGPL commercial terms, contact <daniel@bech.au> for a commercial license.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor licensing terms and
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for bundled font (`SIL OFL 1.1`) and
+library attributions.

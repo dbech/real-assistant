@@ -4,6 +4,10 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import dev.realassistant.BuildConfig
+import dev.realassistant.device.AssistantAccessibilityService
+import dev.realassistant.device.ScreenAppOverride
+import dev.realassistant.device.ScreenAppPolicy
+import dev.realassistant.device.ScreenSafety
 import dev.realassistant.voice.GeminiLive
 import dev.realassistant.voice.OpenAiRealtime
 import java.net.URI
@@ -60,12 +64,44 @@ data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val saveHistory: Boolean = true,
     val historyRetentionDays: Int? = 90,
+    val screenBlockedPackages: Set<String> = emptySet(),
+    val screenAllowedPackages: Set<String> = emptySet(),
 ) {
     override fun toString() = "Settings(backend=$voiceBackend, hostCount=${hosts.size})"
+
+    fun screenAppPolicy(): ScreenAppPolicy = ScreenAppPolicy(
+        blockedPackages = screenBlockedPackages,
+        allowedPackages = screenAllowedPackages,
+    )
+
+    fun withScreenAppOverride(packageName: String, override: ScreenAppOverride): Settings {
+        val normalized = ScreenSafety.normalizePackageName(packageName)
+        if (normalized.isEmpty()) return this
+        val nextBlocked = screenBlockedPackages - normalized
+        val nextAllowed = screenAllowedPackages - normalized
+        return when (override) {
+            ScreenAppOverride.DEFAULT -> copy(
+                screenBlockedPackages = nextBlocked,
+                screenAllowedPackages = nextAllowed,
+            )
+            ScreenAppOverride.BLOCK -> copy(
+                screenBlockedPackages = if (ScreenSafety.isAlwaysBlockedPackage(normalized)) nextBlocked else nextBlocked + normalized,
+                screenAllowedPackages = nextAllowed,
+            )
+            ScreenAppOverride.ALLOW -> copy(
+                screenBlockedPackages = nextBlocked,
+                screenAllowedPackages = if (ScreenSafety.isAlwaysBlockedPackage(normalized)) nextAllowed else nextAllowed + normalized,
+            )
+        }
+    }
 
     fun effectiveGoogleClientId(): String = googleClientId.trim().ifBlank { BuildConfig.GOOGLE_OAUTH_CLIENT_ID }
     fun effectiveGoogleClientSecret(): String = googleClientSecret.trim().ifBlank { BuildConfig.GOOGLE_OAUTH_CLIENT_SECRET }
     fun effectiveGoogleProjectId(): String = googleProjectId.trim().ifBlank { BuildConfig.GOOGLE_OAUTH_PROJECT_ID }
+
+    fun hasSameGoogleOAuthClientAs(other: Settings): Boolean =
+        effectiveGoogleClientId() == other.effectiveGoogleClientId() &&
+            effectiveGoogleClientSecret() == other.effectiveGoogleClientSecret()
 
     fun isVoiceReady(): Boolean = when (voiceBackend) {
         VoiceBackend.GEMINI -> googleOAuth != null || geminiKey.isNotBlank()
@@ -169,6 +205,8 @@ data class Settings(
         .put("themeMode", themeMode.name)
         .put("saveHistory", saveHistory)
         .put("historyRetentionDays", historyRetentionDays ?: JSONObject.NULL)
+        .put("screenBlockedPackages", JSONArray(screenBlockedPackages.sorted()))
+        .put("screenAllowedPackages", JSONArray(screenAllowedPackages.sorted()))
         .put("hosts", JSONArray().apply {
             for (host in hosts) put(JSONObject().put("name", host.name)
                 .put("url", host.endpoint.toString()).put("token", host.token))
@@ -236,6 +274,10 @@ data class Settings(
             } else {
                 json.optInt("historyRetentionDays", 90).takeIf { it > 0 }
             }
+            val screenBlockedPackages = decodePackageSet(json.optJSONArray("screenBlockedPackages"))
+            val screenAllowedPackages = decodePackageSet(json.optJSONArray("screenAllowedPackages"))
+                .filterNot { it in screenBlockedPackages || ScreenSafety.isAlwaysBlockedPackage(it) }
+                .toSet()
             return Settings(
                 geminiKey = geminiKey,
                 model = json.optString("model").ifBlank { GeminiLive.DEFAULT_MODEL },
@@ -265,7 +307,21 @@ data class Settings(
                 themeMode = themeMode,
                 saveHistory = saveHistory,
                 historyRetentionDays = retentionDays,
+                screenBlockedPackages = screenBlockedPackages,
+                screenAllowedPackages = screenAllowedPackages,
             )
+        }
+
+        private fun decodePackageSet(array: JSONArray?): Set<String> {
+            if (array == null) return emptySet()
+            val out = LinkedHashSet<String>()
+            for (i in 0 until array.length()) {
+                val normalized = ScreenSafety.normalizePackageName(array.optString(i))
+                if (normalized.isNotEmpty() && !ScreenSafety.isAlwaysBlockedPackage(normalized)) {
+                    out.add(normalized)
+                }
+            }
+            return out
         }
     }
 }
@@ -337,14 +393,19 @@ class SettingsStore(context: Context) {
         check(preferences.edit().putString("record", java.util.Base64.getEncoder().encodeToString(record)).commit()) {
             "Could not save settings."
         }
+        AssistantAccessibilityService.updateAppPolicy(settings.screenAppPolicy())
     }
 
     private fun readLocked(): Settings {
-        val record = preferences.getString("record", null) ?: return Settings()
+        val record = preferences.getString("record", null) ?: return Settings().also {
+            AssistantAccessibilityService.updateAppPolicy(it.screenAppPolicy())
+        }
         val bytes = java.util.Base64.getDecoder().decode(record)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
         val json = JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
-        return Settings.decode(json)
+        return Settings.decode(json).also {
+            AssistantAccessibilityService.updateAppPolicy(it.screenAppPolicy())
+        }
     }
 }

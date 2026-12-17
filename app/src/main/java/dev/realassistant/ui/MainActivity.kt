@@ -29,6 +29,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import dev.realassistant.device.AssistantAccessibilityService
+import dev.realassistant.device.ScreenAppOverride
+import dev.realassistant.device.ScreenSafety
 import dev.realassistant.mcp.OAuthSignInService
 import dev.realassistant.mcp.RemoteThreads
 import dev.realassistant.mcp.T3Pairing
@@ -58,6 +60,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 
+internal data class InstalledAppEntry(
+    val label: String,
+    val packageName: String,
+)
+
 // Keep unsaved edits through folding or rotation, never in an Activity state bundle.
 internal class PreferencesDraft(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
@@ -69,6 +76,10 @@ internal class PreferencesDraft(app: Application) : AndroidViewModel(app) {
     var current by mutableStateOf(Settings())
     var error by mutableStateOf<String?>(null)
     var history by mutableStateOf<List<ConversationRecord>>(emptyList())
+        private set
+    var installedApps by mutableStateOf<List<InstalledAppEntry>>(emptyList())
+        private set
+    var installedAppsLoading by mutableStateOf(false)
         private set
 
     // Onboarding wizard
@@ -150,19 +161,32 @@ internal class PreferencesDraft(app: Application) : AndroidViewModel(app) {
             hosts = next.hosts,
             googleOAuth = next.googleOAuth,
             onboardingDone = next.onboardingDone,
+            screenBlockedPackages = next.screenBlockedPackages,
+            screenAllowedPackages = next.screenAllowedPackages,
         )
         next
     }
 
     suspend fun saveVoice(markOnboardingDone: Boolean = false) {
-        val draft = current
-        update { base ->
-            draft.copy(
+        val draft = current.copy(
+            googleClientId = current.googleClientId.trim(),
+            googleClientSecret = current.googleClientSecret.trim(),
+            googleProjectId = current.googleProjectId.trim(),
+        )
+        val savedNext = update { base ->
+            val keepGoogleTokens = draft.hasSameGoogleOAuthClientAs(base)
+            val nextTokens = if (keepGoogleTokens) base.googleOAuth else null
+            val next = draft.copy(
                 hosts = base.hosts,
-                googleOAuth = base.googleOAuth,
-                onboardingDone = base.onboardingDone || markOnboardingDone || draft.isVoiceReady(),
+                googleOAuth = nextTokens,
             )
+            next.copy(onboardingDone = base.onboardingDone || markOnboardingDone || next.isVoiceReady())
         }
+        current = current.copy(
+            googleClientId = savedNext.googleClientId,
+            googleClientSecret = savedNext.googleClientSecret,
+            googleProjectId = savedNext.googleProjectId,
+        )
         if (current.isVoiceReady()) refreshModels()
     }
 
@@ -248,6 +272,72 @@ internal class PreferencesDraft(app: Application) : AndroidViewModel(app) {
         current = current.copy(saveHistory = enabled)
         viewModelScope.launch {
             runCatching { update { it.copy(saveHistory = enabled) } }
+        }
+    }
+
+    fun loadInstalledApps() {
+        if (installedAppsLoading) return
+        installedAppsLoading = true
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    val pm = app.packageManager
+                    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    val resolved = runCatching {
+                        pm.queryIntentActivities(
+                            launcherIntent,
+                            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
+                        )
+                    }.getOrDefault(emptyList())
+                    val byPkg = LinkedHashMap<String, InstalledAppEntry>()
+                    for (info in resolved) {
+                        val rawPkg = info.activityInfo?.packageName?.trim().orEmpty()
+                        val pkg = ScreenSafety.normalizePackageName(rawPkg)
+                        if (pkg.isEmpty() || pkg == ScreenSafety.normalizePackageName(app.packageName)) continue
+                        if (ScreenSafety.isAlwaysBlockedPackage(pkg)) continue
+                        if (pkg in byPkg) continue
+                        val label = runCatching { info.loadLabel(pm)?.toString()?.trim() }.getOrNull()
+                            ?.takeIf { it.isNotEmpty() } ?: rawPkg
+                        byPkg[pkg] = InstalledAppEntry(label = label, packageName = pkg)
+                    }
+                    byPkg.values.sortedWith(
+                        compareBy<InstalledAppEntry> { it.label.lowercase() }
+                            .thenBy { it.packageName },
+                    )
+                }
+                installedApps = loaded
+            } finally {
+                installedAppsLoading = false
+            }
+        }
+    }
+
+    fun setScreenAppOverride(packageName: String, override: ScreenAppOverride) {
+        current = current.withScreenAppOverride(packageName, override)
+        viewModelScope.launch {
+            try {
+                update { it.withScreenAppOverride(packageName, override) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                current = saved ?: current
+                error = "Couldn’t update Screen Control app rules."
+            }
+        }
+    }
+
+    fun clearScreenAppOverrides() {
+        current = current.copy(screenBlockedPackages = emptySet(), screenAllowedPackages = emptySet())
+        viewModelScope.launch {
+            try {
+                update { it.copy(screenBlockedPackages = emptySet(), screenAllowedPackages = emptySet()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                current = saved ?: current
+                error = "Couldn’t reset Screen Control app rules."
+            }
         }
     }
 
@@ -562,9 +652,9 @@ internal class PreferencesDraft(app: Application) : AndroidViewModel(app) {
             return
         }
         val config = VoiceOAuth.googleConfig(clientId, current.effectiveGoogleClientSecret())
-        val clientIdInput = current.googleClientId
-        val clientSecretInput = current.googleClientSecret
-        val projectIdInput = current.googleProjectId
+        val clientIdInput = current.googleClientId.trim()
+        val clientSecretInput = current.googleClientSecret.trim()
+        val projectIdInput = current.googleProjectId.trim()
         startVoiceOAuth(config, openBrowser) { tokens ->
             update { base ->
                 base.copy(
@@ -573,9 +663,16 @@ internal class PreferencesDraft(app: Application) : AndroidViewModel(app) {
                     googleClientId = clientIdInput,
                     googleClientSecret = clientSecretInput,
                     googleProjectId = projectIdInput,
+                    onboardingDone = base.onboardingDone || true,
                 )
             }
-            current = current.copy(voiceBackend = VoiceBackend.GEMINI, googleOAuth = tokens)
+            current = current.copy(
+                voiceBackend = VoiceBackend.GEMINI,
+                googleOAuth = tokens,
+                googleClientId = clientIdInput,
+                googleClientSecret = clientSecretInput,
+                googleProjectId = projectIdInput,
+            )
         }
     }
 

@@ -107,12 +107,16 @@ abstract class CopyLicensesTask : DefaultTask() {
         val out = outputDir.get().dir("licenses").asFile
         out.deleteRecursively()
         out.mkdirs()
-        licenseFile.get().asFile.copyTo(out.resolve("LICENSE"), overwrite = true)
-        thirdPartyFile.get().asFile.copyTo(out.resolve("THIRD_PARTY_LICENSES.md"), overwrite = true)
+        fun copyLf(src: java.io.File, dst: java.io.File) {
+            val normalized = src.readText(Charsets.UTF_8).replace("\r\n", "\n")
+            dst.writeText(normalized, Charsets.UTF_8)
+        }
+        copyLf(licenseFile.get().asFile, out.resolve("LICENSE"))
+        copyLf(thirdPartyFile.get().asFile, out.resolve("THIRD_PARTY_LICENSES.md"))
         licensesDir.get().asFile.listFiles()
             ?.filter { it.isFile }
             ?.sortedBy { it.name }
-            ?.forEach { it.copyTo(out.resolve(it.name), overwrite = true) }
+            ?.forEach { copyLf(it, out.resolve(it.name)) }
     }
 }
 
